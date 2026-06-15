@@ -23,12 +23,26 @@
       home-manager,
       ...
     }@inputs:
+    let
+      # read - lib/wire.nix
+      overlays = [ ];
+
+      # read - lib/wire.nix
+      wire = import ./lib/wire.nix {
+        inherit overlays nixpkgs inputs;
+      };
+    in
     {
+      # read - lib/wire.nix
+      nixosConfigurations.desktop = wire "vixen" {
+        system = "x86_64-linux";
+        user = "sam";
+      };
+
       # setting up a formating system for the nix files,
       # for when i write ugly code
       formatter = nixpkgs.lib.genAttrs [ "x86_64-linux" "aarch64-linux" ] (
         system: nixpkgs.legacyPackages.${system}.nixfmt
       );
     };
-
 }
