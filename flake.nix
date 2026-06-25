@@ -1,15 +1,14 @@
 # i assume this is very similar to package.json
-# or maybe more of a build.zig,
-# as there is a concept of inputs and outputs
+# or maybe more of a build.zig
+# inputs are the dependencies and outputs are the things i can build
 {
-
-  description = "zeros nixos config";
+  description = "zeros — Sam's NixOS configuration";
 
   inputs = {
     # i like bleeding edge - coming from arch linux
     nixpkgs.url = "github:nixos/nixpkgs/nixpkgs-unstable";
 
-    # to manage user level env, dotfile and applications using nix
+    # this handles my user packages, dotfiles, and program settings
     home-manager = {
       url = "github:nix-community/home-manager/master";
       inputs.nixpkgs.follows = "nixpkgs";
@@ -17,32 +16,36 @@
   };
 
   outputs =
-    {
-      self,
-      nixpkgs,
-      home-manager,
-      ...
-    }@inputs:
+    { nixpkgs, ... }@inputs:
     let
-      # read - lib/wire.nix
-      overlays = [ ];
+      # selection chooses paths while each path owns its separate config
+      selection = import ./selection.nix;
+      hostSettings = import (selection.host + "/config.nix");
+      userSettings = import (selection.user + "/config.nix");
 
-      # read - lib/wire.nix
+      # overlays let my own packages appear inside the normal pkgs set
+      overlays = [ (import ./pkgs) ];
+
+      # read lib/wire.nix - this joins the machine and user configs
       wire = import ./lib/wire.nix {
-        inherit overlays nixpkgs inputs;
+        inherit
+          inputs
+          nixpkgs
+          overlays
+          selection
+          hostSettings
+          userSettings
+          ;
       };
     in
     {
-      # read - lib/wire.nix
-      nixosConfigurations.desktop = wire "vixen" {
-        system = "x86_64-linux";
-        user = "sam";
-      };
+      # the output name follows the selected host config automatically
+      nixosConfigurations.${hostSettings.name} = wire;
 
-      # setting up a formating system for the nix files,
-      # for when i write ugly code
-      formatter = nixpkgs.lib.genAttrs [ "x86_64-linux" "aarch64-linux" ] (
-        system: nixpkgs.legacyPackages.${system}.nixfmt
-      );
+      # nix fmt needs a formatter package for every architecture i support
+      formatter = nixpkgs.lib.genAttrs [
+        "x86_64-linux"
+        "aarch64-linux"
+      ] (system: nixpkgs.legacyPackages.${system}.nixfmt);
     };
 }

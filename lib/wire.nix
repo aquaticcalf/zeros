@@ -1,91 +1,75 @@
 # this is essentially a factory function to wire together different setups
 #
-# factory function : https://refactoring.guru/design-patterns/factory-method
-# setup inspired from : https://github.com/mitchellh/nixos-config/blob/main/lib/mksystem.nix
-#
 # there are three core components -
-# 1. host machine config
-# 2. user os config
-# 3. user home config
+# 1. the host machine config
+# 2. the user os config
+# 3. the user home config
 #
-# so we can mix match these three components as we wish
-
-# these are the arguments that we provide when importing this function
-# nixpkgs - official software catalog of nixos
-# overlays - mechanisms that are used to modify, patch, or add custom packages
-#            to the central nixpkgs repository
-#            these allow me to "lay" my own custom package configurations,
-#            versions, or patches over the standard distribution
-#            without having to fork or rewrite the upstream package definitions
-#            so, http://npmjs.com/package/patch-package basically
-# inputs - external dependencies
+# their separate config.nix files describe them and this file combines them
 {
+  inputs,
   nixpkgs,
   overlays,
-  inputs,
+  selection,
+  hostSettings,
+  userSettings,
 }:
 
-# these are the arguments that we provide when calling this function
-# example call - wire "..." { system = ...; user = ...; }
-# name - the name of the host machine
-# system - the system architecture ( x86_64-linux )
-# user - the user's name
-name:
-{ system, user }:
-
 let
-  hostConfig = "../host/${name}";
-  userOSConfig = "../user/${user}";
-  userHomeConfig = "../user/${user}/home.nix";
+  inherit (hostSettings) system;
+
+  # selection already points at the independent host and user directories
+  hostConfig = selection.host;
+  osUser = selection.user;
+  home = selection.user + "/home.nix";
 in
 nixpkgs.lib.nixosSystem {
   inherit system;
-  specialArgs = { inherit inputs; };
 
-  # modules that make up this setup
-  # these are merged together by nixos
-  # so, the order doesn't matter
-  # but i like to keep them organized
+  # these values are available to every nixos module
+  specialArgs = {
+    inherit inputs hostSettings userSettings;
+    currentSystem = system;
+    currentSystemName = hostSettings.name;
+    currentSystemUser = userSettings.name;
+  };
+
   modules = [
-    # i want overlays to be available globally
-    { nixpkgs.overlays = overlays; }
-
-    # unfree packages - non opensource software like chrome, vs code etc.
-    # nix refuses to install them by default ( interesting quirk )
-    { nixpkgs.config.allowUnfree = true; }
-
-    # my core components
-    hostConfig
-    userOSConfig
-
-    # for home config, i am extending the home-manager
-    inputs.home-manager.nixosModules.home-manager
+    # overlays should be available globally, including inside home-manager
+    # unfree is needed for packages like jetbrains idea
     {
-      home-manager = {
-        # just use global packages instead of making copies
-        useGlobalPkgs = true;
-
-        # install user packages into the user profile
-        # rather than maintaining a seperate home manager profile
-        useUserPackages = true;
-
-        # finally, hook up the user's home config
-        # along with inputs, so as to
-        # give it access to any external dependencies needed
-        users.${user} = import userHomeConfig {
-          inherit inputs;
-        };
+      nixpkgs = {
+        inherit overlays;
+        config.allowUnfree = true;
       };
     }
 
-    # pass down the config arguments
-    # this allows me to do fun stuff
-    # like making configs that change based on the machine / user
+    # all reusable operating-system capabilities
+    ../modules/system
+
+    # the actual machine and os-level user account
+    hostConfig
+    osUser
+
+    # i use home-manager as part of nixos
+    # this means one system rebuild also updates my user environment
+    inputs.home-manager.nixosModules.home-manager
     {
-      config._module.args = {
-        currentSystem = system;
-        currentSystemName = name;
-        currentSystemUser = user;
+      home-manager = {
+        # use the same package set as nixos instead of evaluating another one
+        useGlobalPkgs = true;
+
+        # put packages in the normal user profile so the path stays simple
+        useUserPackages = true;
+
+        # every user can see my reusable zeros.home options
+        sharedModules = [ ../modules/home ];
+
+        # home-manager modules receive the same central values
+        extraSpecialArgs = { inherit hostSettings userSettings; };
+
+        # finally connect the selected user's home config
+        users.${userSettings.name} = import home { inherit inputs; };
       };
     }
   ];
